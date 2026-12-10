@@ -40,8 +40,8 @@ const first = (value: string | string[] | undefined) => (Array.isArray(value) ? 
 
 const HERO_COPY = {
     default: {
-        headline: "The boring stuff is costing you jobs. Let AI handle it.",
-        subheadline: "We start with your Google profile and reviews, the basics that decide who gets the call. Then we make sure no call goes unanswered.",
+        headline: "Turn your Google Business Profile into your next customer’s first choice.",
+        subheadline: "Make it easier for local customers to find you, trust you, and take the next step—with a stronger profile and a review process that runs automatically.",
     },
     gbp: {
         headline: "Fresh reviews after every job, without you asking.",

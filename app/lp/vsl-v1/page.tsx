@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { Eyebrow } from "@/components/elements/eyebrow";
 import { LeadQualifier } from "@/components/elements/lead-qualifier-modal";
 import { ButtonLink } from "@/components/elements/button";
@@ -9,7 +11,7 @@ import { PreserveQueryParams } from "@/components/elements/preserve-query-params
 import { Wallpaper } from "@/components/elements/wallpaper";
 import { Screenshot } from "@/components/elements/screenshot";
 import { LoopVideo } from "@/components/elements/loop-video";
-import { StatsWithGraph, Stat as StatGraph } from "@/components/sections/stats-with-graph";
+import { Section } from "@/components/elements/section";
 import { PricingMultiTier, Plan } from "@/components/sections/pricing-multi-tier";
 import { PlanComparisonTable } from "@/components/sections/plan-comparison-table";
 import { FeaturesThreeColumn, Feature } from "@/components/sections/features-three-column";
@@ -26,6 +28,7 @@ import { MicrophoneIcon } from "@/components/icons/microphone-icon";
 import { CalendarIcon } from "@/components/icons/calendar-icon";
 import { ClockIcon } from "@/components/icons/clock-icon";
 import { KickbordPricing } from "@/components/sections/kickbord-pricing";
+import { ClientSuccess } from "@/components/sections/client-success";
 import { FadeInSection } from "@/components/elements/fade-in-section";
 import { MapPinIcon } from "@/components/icons/map-pin-icon";
 import { StarIcon } from "@/components/icons/star-icon";
@@ -52,6 +55,15 @@ const HERO_COPY = {
 export default async function VslV1({ searchParams }: { searchParams: Promise<SP> }) {
     const sp = await searchParams
     const hero = first(sp.h) === "gbp" ? HERO_COPY.gbp : HERO_COPY.default
+
+    const baselineImg = "/images/3cab-maps-baseline.png"
+    const currentImg = "/images/3cab-maps-now-december.png"
+    const publicDir = path.join(process.cwd(), "public")
+    const mapsComparison =
+        fs.existsSync(path.join(publicDir, baselineImg)) &&
+        fs.existsSync(path.join(publicDir, currentImg))
+            ? { baselineSrc: baselineImg, currentSrc: currentImg }
+            : null
 
     return (
         <div>
@@ -178,17 +190,25 @@ export default async function VslV1({ searchParams }: { searchParams: Promise<SP
                 </>
               }
             />
-            <StatsWithGraph
+            <ClientSuccess mapsComparison={mapsComparison} />
+            <Section
               className="overflow-hidden"
               eyebrow="Results"
               headline="Proof it works."
-              subheadline="Results from businesses running on the platform behind Kickbord. Results vary by market."
+              subheadline="Results from businesses running on the platform behind Kickbord. Results vary by market and industry."
             >
-              <StatGraph stat="↑ #47 → #1" text="A roofing contractor climbed to the top of Google Maps in under 4 months." />
-              <StatGraph stat="↑ 29 leads" text="New leads for that roofer within 90 days." />
-              <StatGraph stat="10,000+" text="Google profiles managed on our platform." />
-              <StatGraph stat="About 45 min" text="Typical time to reply to a new review." />
-            </StatsWithGraph>
+              
+              <iframe
+                src="https://www.merchynt.com/customer-stories-iframe"
+                title="Customer stories"
+                width="100%"
+                height="3000"
+                frameBorder={0}
+                style={{ border: "none", overflow: "hidden" }}
+                allowFullScreen
+              />
+            </Section>
+           
             <FadeInSection delay={100}>
               <FeaturesStackedAlternatingWithDemos
                 eyebrow="How it works"

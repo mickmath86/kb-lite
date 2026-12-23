@@ -21,13 +21,23 @@
 //   reveal_ein    (admin) decrypt the EIN for one submission.
 //   preview       (admin) return the webhook payload for one submission without sending it.
 //
+// Staff actions (portal.kickbord.com). Header x-staff-auth: Bearer <Supabase access token> of a signed-in
+// user with a confirmed @kickbord.com email (or a portal admin):
+//   admin_create  create an invited submission from the intake and send onboarding.invited (CRM emails the link).
+//   admin_list    list submissions with status and progress.
+//   admin_get     one submission: answers, readable summary, and file links.
+//   admin_reveal  decrypt the shared domain password (or EIN) for one submission.
+//   admin_resend_invite  send onboarding.invited again.
+//   admin_archive hide (or unhide) a submission from the list. Nothing is deleted.
+//   admin_preview the webhook payload for one submission, without sending it.
+//
 // Vault secrets: onboarding_ein_key, onboarding_webhook_secret, onboarding_admin_token,
 // onboarding_webhook_url ("unset" disables sending).
 //
 // Every webhook uses the same payload shape (schema_version 2, see buildEnvelope). All keys are always
 // present; unanswered values are empty strings. Branch on `event` in the automation.
 import { createClient } from 'npm:@supabase/supabase-js@2'
-import { ANSWER_KEYS, FILE_KEYS, SETUP_STEP_IDS } from './keys.ts'
+import { ANSWER_KEYS, FILE_KEYS, SETUP_STEP_IDS, SUMMARY_SECTIONS } from './keys.ts'
 
 const BUCKET = 'onboarding-uploads'
 const MAX_BODY_BYTES = 300_000
@@ -60,6 +70,7 @@ const sb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SE
 const ORIGIN_OK = [
   /^https:\/\/(www\.)?kickbord\.com$/,
   /^https:\/\/kickbord-[a-z0-9-]+-mickmath86s-projects\.vercel\.app$/,
+  /^https:\/\/portal\.kickbord\.com$/,
   /^http:\/\/localhost:\d+$/,
 ]
 
@@ -67,7 +78,7 @@ function corsHeaders(origin: string | null) {
   const allowed = origin && ORIGIN_OK.some((re) => re.test(origin))
   return {
     'Access-Control-Allow-Origin': allowed ? origin! : 'https://www.kickbord.com',
-    'Access-Control-Allow-Headers': 'content-type, authorization, apikey, x-admin-token, x-portal-auth, x-portal-client-id',
+    'Access-Control-Allow-Headers': 'content-type, authorization, apikey, x-admin-token, x-portal-auth, x-portal-client-id, x-staff-auth',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
     Vary: 'Origin',
   }
@@ -160,7 +171,8 @@ function cleanAnswers(raw: unknown): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (!KEY_RE.test(k) || k === 'ein') continue // EIN is stored encrypted, never in answers
+    // EIN and the domain password are stored encrypted, never in answers.
+    if (!KEY_RE.test(k) || k === 'ein' || k === 'domain_password') continue
     out[k] = cleanValue(v)
   }
   return out
@@ -281,6 +293,12 @@ async function actionSave(body: Row, pc: PortalClient | null = null) {
 
   const einErr = await applyEin(base, body.ein)
   if (einErr) return { status: 400, body: { error: einErr } }
+  if (typeof body.domain_password === 'string') {
+    const pw = body.domain_password.slice(0, 200)
+    base.domain_login_encrypted = pw ? await encryptText(pw) : null
+  }
+  // The client opened their invite and saved something: they have started.
+  if (row?.status === 'invited') base.status = 'in_progress'
 
   if (!row) {
     const meta = body.meta && typeof body.meta === 'object' ? body.meta : {}
@@ -511,11 +529,12 @@ async function actionSetupComplete(body: Row) {
 const SERVICE_LABELS: Record<string, string> = {
   launch: 'Kickbord Launch',
   grow: 'Kickbord Grow',
+  expand: 'Kickbord Expand',
   website_rebuild: 'Website Rebuild',
   keep_site: 'Keeping Current Site',
   reputation: 'Reputation Management',
-  ai_receptionist: 'AI Fall Back Receptionist',
-  lsa: 'Local Services Ads',
+  ai_receptionist: 'AI Receptionist',
+  lsa: 'Google Local Services Ads',
   custom: 'Custom',
 }
 
@@ -548,6 +567,8 @@ async function actionLoad(body: Row, pc: PortalClient | null = null) {
       login_email: row.login_email ?? row.email ?? row.link_email ?? null,
       has_ein_on_file: !!row.ein_encrypted,
       ein_last4: row.ein_last4,
+      gbp_mode: row.gbp_mode ?? null,
+      has_domain_login_on_file: !!row.domain_login_encrypted,
       files: files.map((f) => ({ id: f.id, field_id: f.field_id, name: f.original_name, size: f.size_bytes, content_type: f.content_type })),
     },
   }
@@ -635,7 +656,7 @@ function missingCore(row: Row): string[] {
     ['mobile', a.mobile],
     ['company_name', a.company_name],
     ['trade', a.trade],
-    ['consent_a2p', a.consent_a2p],
+    ['hours', a.hours],
     ['consent_terms', a.consent_terms],
     ['signature_name', a.signature_name],
   ]
@@ -644,7 +665,7 @@ function missingCore(row: Row): string[] {
   return missing
 }
 
-type Event = 'onboarding.progress' | 'onboarding.completed' | 'onboarding.setup_completed'
+type Event = 'onboarding.invited' | 'onboarding.progress' | 'onboarding.completed' | 'onboarding.setup_completed'
 
 const DAY_NAMES: Record<string, string> = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' }
 
@@ -677,10 +698,11 @@ function flat(v: unknown, key = ''): string {
 function setupStepsFor(services: string[]): string[] {
   const all = services.length === 0 || services.includes('custom')
   const has = (x: string) => all || services.includes(x)
-  const bundle = has('launch') || has('grow')
-  const reputation = bundle || has('reputation')
-  const receptionist = bundle || has('ai_receptionist')
-  const lsa = has('grow') || has('lsa')
+  // Mirrors resolveMods in lib/onboarding/services.ts.
+  const legacy = !all && services.includes('launch')
+  const reputation = all || has('grow') || has('expand') || legacy || has('reputation')
+  const receptionist = all || has('ai_receptionist') || legacy
+  const lsa = all || has('lsa')
   const on: Record<string, boolean> = {
     business_details: true,
     integrations: receptionist || reputation || lsa,
@@ -694,6 +716,7 @@ function setupStepsFor(services: string[]): string[] {
 function stageOf(row: Row) {
   if (row.setup_completed_at) return 'done'
   if (row.status === 'completed') return 'setup'
+  if (row.status === 'invited') return 'invited'
   return 'questions'
 }
 
@@ -711,7 +734,10 @@ async function buildEnvelope(row: Row, event: Event) {
   const fileUrls: Record<string, string[]> = {}
   for (const f of files) {
     const { data } = await sb.storage.from(BUCKET).createSignedUrl(f.storage_path, SIGNED_URL_SECONDS)
-    if (data?.signedUrl) (fileUrls[f.field_id] ??= []).push(data.signedUrl)
+    if (data?.signedUrl) {
+      ;(fileUrls[f.field_id] ??= []).push(data.signedUrl)
+      ;(f as FileRow).url = data.signedUrl
+    }
   }
   const a = row.answers ?? {}
   const answers: Record<string, string> = {}
@@ -755,7 +781,17 @@ async function buildEnvelope(row: Row, event: Event) {
     links: {
       resume_url: linkFor('/onboarding', row),
       setup_url: linkFor('/onboarding/setup', row),
+      portal_url: `https://portal.kickbord.com/admin/intakes/${row.id}`,
     },
+    intake: {
+      gbp_mode: row.gbp_mode ?? '',
+      invited_at: row.invited_at ?? '',
+      invited_by: row.invited_by ?? '',
+      status: row.status ?? '',
+      domain_login_shared: row.domain_login_encrypted ? 'yes' : 'no',
+    },
+    summary_text: summaryText(row, files),
+    summary_html: summaryHtml(row, files),
     demo: { url: row.demo_url ?? '', feedback: row.demo_feedback ?? '' },
     a2p: {
       has_ein: row.has_ein === true ? 'yes' : row.has_ein === false ? 'no' : '',
@@ -880,6 +916,258 @@ async function actionRevealEin(req: Request, body: Row) {
   return { status: 200, body: { ein: await decryptText(data.ein_encrypted) } }
 }
 
+// ── readable summary (PDF and portal) ───────────────────────────────────────
+
+const TIME_LABEL = (t: unknown) => {
+  const m = /^(\d{2}):(\d{2})$/.exec(String(t ?? ''))
+  if (!m) return ''
+  const h = Number(m[1])
+  return `${h % 12 === 0 ? 12 : h % 12}:${m[2]} ${h < 12 ? 'AM' : 'PM'}`
+}
+
+function readable(field: { id: string; options?: Record<string, string> }, v: unknown): string {
+  if (v === undefined || v === null || v === '') return ''
+  if (field.id === 'hours' && v && typeof v === 'object') {
+    const h = v as Record<string, Row>
+    return Object.keys(DAY_NAMES).map((d) => `${DAY_NAMES[d]}: ${!h[d] || h[d].closed ? 'Closed' : `${TIME_LABEL(h[d].open)} to ${TIME_LABEL(h[d].close)}`}`).join('\n')
+  }
+  const opt = (x: unknown) => (typeof x === 'string' && field.options?.[x]) || flat(x)
+  if (Array.isArray(v)) return v.map(opt).filter(Boolean).join(', ')
+  if (typeof v === 'boolean') return v ? 'Yes' : 'No'
+  return opt(v)
+}
+
+type SummaryItem = { label: string; value: string; files?: { name: string; url?: string }[] }
+type FileRow = { id: string; field_id: string; original_name: string; storage_path: string; url?: string }
+
+function summarySections(row: Row, files: FileRow[]) {
+  const a = row.answers ?? {}
+  const out: { title: string; items: SummaryItem[] }[] = []
+  for (const sec of SUMMARY_SECTIONS) {
+    const items: SummaryItem[] = []
+    for (const f of sec.fields) {
+      if (f.file) {
+        const mine = files.filter((x) => x.field_id === f.id)
+        if (mine.length) items.push({ label: f.label, value: `${mine.length} file${mine.length > 1 ? 's' : ''}`, files: mine.map((x) => ({ name: x.original_name, url: x.url })) })
+        continue
+      }
+      const value = readable(f, a[f.id])
+      if (value) items.push({ label: f.label, value })
+      if (f.id === 'domain_username' && row.domain_login_encrypted) items.push({ label: 'Domain password', value: 'Shared and encrypted. View it in the Kickbord portal.' })
+    }
+    if (items.length) out.push({ title: sec.title, items })
+  }
+  return out
+}
+
+function header(row: Row) {
+  const name = [row.first_name, row.last_name].filter(Boolean).join(' ')
+  const services = (row.services ?? []).map((x: string) => SERVICE_LABELS[x] ?? x).join(', ')
+  return { name, services, company: row.company_name ?? '' }
+}
+
+function summaryText(row: Row, files: FileRow[]) {
+  const h = header(row)
+  const lines = [`Kickbord onboarding: ${h.company || h.name}`, `Plan: ${h.services || 'Not set'}`, `Submitted: ${row.completed_at ?? 'Not yet'}`, '']
+  for (const sec of summarySections(row, files)) {
+    lines.push(sec.title.toUpperCase())
+    for (const it of sec.items) lines.push(`${it.label}: ${it.value}${it.files ? ` (${it.files.map((f) => f.name).join(', ')})` : ''}`)
+    lines.push('')
+  }
+  return lines.join('\n').trim()
+}
+
+const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
+function summaryHtml(row: Row, files: FileRow[]) {
+  const h = header(row)
+  const parts = [
+    `<h1 style="font-family:Arial,sans-serif;font-size:20px;margin:0 0 4px">${esc(h.company || h.name)}</h1>`,
+    `<p style="font-family:Arial,sans-serif;font-size:13px;color:#555;margin:0 0 16px">${esc(h.name)} &middot; ${esc(h.services || 'Plan not set')}${row.completed_at ? ` &middot; Submitted ${esc(String(row.completed_at).slice(0, 10))}` : ''}</p>`,
+  ]
+  for (const sec of summarySections(row, files)) {
+    parts.push(`<h2 style="font-family:Arial,sans-serif;font-size:15px;margin:20px 0 6px;border-bottom:1px solid #ddd;padding-bottom:4px">${esc(sec.title)}</h2>`)
+    parts.push('<table style="font-family:Arial,sans-serif;font-size:13px;border-collapse:collapse;width:100%">')
+    for (const it of sec.items) {
+      const val = it.files ? it.files.map((f) => (f.url ? `<a href="${esc(f.url)}">${esc(f.name)}</a>` : esc(f.name))).join('<br>') : esc(it.value).replace(/\n/g, '<br>')
+      parts.push(`<tr><td style="padding:4px 12px 4px 0;vertical-align:top;color:#555;width:40%">${esc(it.label)}</td><td style="padding:4px 0;vertical-align:top">${val}</td></tr>`)
+    }
+    parts.push('</table>')
+  }
+  return parts.join('')
+}
+
+// ── staff (portal.kickbord.com) ─────────────────────────────────────────────
+
+async function staffUser(req: Request): Promise<string | null> {
+  const raw = req.headers.get('x-staff-auth') ?? ''
+  const jwt = raw.replace(/^Bearer\s+/i, '').trim()
+  if (!jwt) return null
+  const { data, error } = await sb.auth.getUser(jwt)
+  const u = data?.user
+  if (error || !u?.email) return null
+  const email = u.email.toLowerCase()
+  if (email.endsWith('@kickbord.com') && u.email_confirmed_at) return email
+  const { data: me } = await sb.from('clients').select('role').eq('user_id', u.id).maybeSingle()
+  return me?.role === 'admin' ? email : null
+}
+
+const STAFF_SERVICES = new Set(['grow', 'expand', 'ai_receptionist', 'lsa'])
+
+async function sendInvite(row: Row) {
+  const r = await sendWebhook(row, 'onboarding.invited')
+  const intake = { ...(row.intake ?? {}), invite_webhook: r.status, invite_error: r.error ?? '', invite_sent_at: r.status === 'sent' ? new Date().toISOString() : (row.intake?.invite_sent_at ?? '') }
+  await sb.from('client_onboardings').update({ intake }).eq('id', row.id)
+  return r
+}
+
+async function adminCreate(staff: string, body: Row) {
+  const first = str(body.first_name, 80)
+  const last = str(body.last_name, 80)
+  const email = cleanEmail(body.email)
+  const phone = str(body.phone, 40)
+  const company = str(body.company_name, 200)
+  const services = cleanServices(body.services).filter((x) => STAFF_SERVICES.has(x))
+  if (!first || !last || !email || !phone) return { status: 400, body: { error: 'First name, last name, email, and phone are required.' } }
+  if (!services.length) return { status: 400, body: { error: 'Pick at least one service.' } }
+  if (services.includes('ai_receptionist') && !services.includes('expand')) return { status: 400, body: { error: 'The AI receptionist is an Expand add-on. Check Kickbord Expand too.' } }
+  const needsGbp = services.includes('grow') || services.includes('expand')
+  const gbpMode = body.gbp_mode === 'existing' || body.gbp_mode === 'new' ? body.gbp_mode : null
+  if (needsGbp && !gbpMode) return { status: 400, body: { error: 'Choose whether they have a Google Business Profile or we are creating one.' } }
+  let demo: string | null = null
+  if (body.demo_url) {
+    demo = cleanDemoUrl(String(body.demo_url).trim().replace(/^(?!https?:\/\/)/, 'https://'))
+    if (!demo) return { status: 400, body: { error: 'The demo site link is not a valid https address.' } }
+  }
+  const answers: Row = { first_name: first, last_name: last, email, mobile: phone }
+  if (company) answers.company_name = company
+  const insert = {
+    token: newToken(),
+    status: 'invited',
+    answers,
+    ...derivedColumns(answers),
+    link_email: email,
+    services,
+    gbp_mode: needsGbp ? gbpMode : null,
+    demo_url: services.includes('expand') ? demo : null,
+    ghl_contact_id: str(body.ghl_contact_id, 120),
+    location_id: cleanLocation(body.location_id),
+    invited_by: staff,
+    invited_at: new Date().toISOString(),
+    source: 'portal_intake',
+    intake: { notes: str(body.notes, 2000) ?? '' },
+  }
+  const { data: row, error } = await sb.from('client_onboardings').insert(insert).select('*').single()
+  if (error || !row) return { status: 500, body: { error: 'Could not create the onboarding.' } }
+  const hook = body.send === false ? { status: 'not_sent' } : await sendInvite(row)
+  return { status: 200, body: { id: row.id, resume_url: linkFor('/onboarding', row), webhook: hook.status } }
+}
+
+function percentOf(row: Row) {
+  if (row.status === 'completed') return 100
+  const n = row.progress_step_number ?? 0
+  const c = row.progress_step_count ?? 0
+  return c ? Math.round((Math.max(0, n - 1) / c) * 100) : 0
+}
+
+async function adminList(body: Row) {
+  let q = sb
+    .from('client_onboardings')
+    .select('id, status, first_name, last_name, email, phone, company_name, services, gbp_mode, demo_url, created_at, updated_at, invited_at, invited_by, completed_at, setup_completed_at, progress_step_id, progress_step_number, progress_step_count, webhook_status, intake, archived_at, source')
+    .order('created_at', { ascending: false })
+    .limit(300)
+  if (!body.include_archived) q = q.is('archived_at', null)
+  const { data, error } = await q
+  if (error) return { status: 500, body: { error: 'Could not load onboardings.' } }
+  return {
+    status: 200,
+    body: {
+      items: (data ?? []).map((r) => ({
+        ...r,
+        percent: percentOf(r),
+        services_labels: (r.services ?? []).map((x: string) => SERVICE_LABELS[x] ?? x),
+        invite_webhook: r.intake?.invite_webhook ?? '',
+      })),
+    },
+  }
+}
+
+async function adminGet(body: Row) {
+  const { data: row } = await sb.from('client_onboardings').select('*').eq('id', body.id).maybeSingle()
+  if (!row) return { status: 404, body: { error: 'Not found.' } }
+  const files: FileRow[] = await listFiles(row.id)
+  for (const f of files) {
+    const { data } = await sb.storage.from(BUCKET).createSignedUrl(f.storage_path, 60 * 60)
+    f.url = data?.signedUrl
+  }
+  return {
+    status: 200,
+    body: {
+      id: row.id,
+      status: row.status,
+      percent: percentOf(row),
+      first_name: row.first_name, last_name: row.last_name, email: row.email, phone: row.phone, company_name: row.company_name,
+      services: row.services ?? [],
+      services_labels: (row.services ?? []).map((x: string) => SERVICE_LABELS[x] ?? x),
+      gbp_mode: row.gbp_mode, demo_url: row.demo_url,
+      created_at: row.created_at, updated_at: row.updated_at, invited_at: row.invited_at, invited_by: row.invited_by,
+      completed_at: row.completed_at, setup_completed_at: row.setup_completed_at, login_created_at: row.login_created_at,
+      progress_step_id: row.progress_step_id, progress_step_number: row.progress_step_number, progress_step_count: row.progress_step_count,
+      webhook_status: row.webhook_status, webhook_last_error: row.webhook_last_error, intake: row.intake ?? {},
+      archived_at: row.archived_at,
+      has_domain_login: !!row.domain_login_encrypted,
+      has_ein: !!row.ein_encrypted,
+      resume_url: linkFor('/onboarding', row),
+      summary: summarySections(row, files),
+      files: files.map((f) => ({ id: f.id, field_id: f.field_id, name: f.original_name, url: f.url })),
+    },
+  }
+}
+
+async function adminReveal(body: Row) {
+  const col = body.what === 'ein' ? 'ein_encrypted' : 'domain_login_encrypted'
+  const { data } = await sb.from('client_onboardings').select(`${col}, answers`).eq('id', body.id).maybeSingle()
+  const enc = (data as Row | null)?.[col]
+  if (!enc) return { status: 404, body: { error: 'Nothing saved.' } }
+  const value = await decryptText(enc)
+  return { status: 200, body: body.what === 'ein' ? { ein: value } : { username: (data as Row).answers?.domain_username ?? '', password: value } }
+}
+
+async function adminResendInvite(body: Row) {
+  const { data: row } = await sb.from('client_onboardings').select('*').eq('id', body.id).maybeSingle()
+  if (!row) return { status: 404, body: { error: 'Not found.' } }
+  if (row.status === 'completed') return { status: 400, body: { error: 'This onboarding is already completed.' } }
+  const r = await sendInvite(row)
+  return { status: 200, body: { webhook: r.status, error: r.error ?? '' } }
+}
+
+async function adminArchive(body: Row) {
+  const { error } = await sb.from('client_onboardings').update({ archived_at: body.archived === false ? null : new Date().toISOString() }).eq('id', body.id)
+  if (error) return { status: 500, body: { error: 'Could not update.' } }
+  return { status: 200, body: { ok: true } }
+}
+
+async function adminPreview(body: Row) {
+  const { data: row } = await sb.from('client_onboardings').select('*').eq('id', body.id).maybeSingle()
+  if (!row) return { status: 404, body: { error: 'Not found.' } }
+  return { status: 200, body: await buildEnvelope(row, body.event ?? 'onboarding.completed') }
+}
+
+async function runStaff(req: Request, body: Row) {
+  const staff = await staffUser(req)
+  if (!staff) return { status: 401, body: { error: 'Sign in with your @kickbord.com account.' } }
+  switch (body.action) {
+    case 'admin_create': return adminCreate(staff, body)
+    case 'admin_list': return adminList(body)
+    case 'admin_get': return adminGet(body)
+    case 'admin_reveal': return adminReveal(body)
+    case 'admin_resend_invite': return adminResendInvite(body)
+    case 'admin_archive': return adminArchive(body)
+    case 'admin_preview': return adminPreview(body)
+  }
+  return { status: 400, body: { error: 'Unknown action.' } }
+}
+
 // ── server ─────────────────────────────────────────────────────────────────
 
 Deno.serve(async (req) => {
@@ -899,6 +1187,10 @@ Deno.serve(async (req) => {
   if (!body || typeof body !== 'object') return json({ error: 'Invalid request.' }, 400, origin)
 
   try {
+    if (typeof body.action === 'string' && body.action.startsWith('admin_')) {
+      const r = await runStaff(req, body)
+      return json(r.body, r.status, origin)
+    }
     const portal = await portalClient(req)
     if (portal.error) return json({ error: portal.error }, 401, origin)
     const pc = portal.client

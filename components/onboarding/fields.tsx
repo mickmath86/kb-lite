@@ -3,6 +3,7 @@
 import { clsx } from 'clsx/lite'
 import { useId, useRef, useState } from 'react'
 import { DAYS, defaultHours, resolve } from '@/lib/onboarding/schema'
+import { searchCategories, useGbp } from '@/lib/onboarding/gbp'
 import { OTHER_TRADE, TRADE_GROUPS } from '@/lib/onboarding/trades'
 import type { Guide } from '@/lib/onboarding/guides'
 import type { Answers, Ctx, Field, FileRec, RowCol } from '@/lib/onboarding/types'
@@ -25,6 +26,9 @@ export type FieldProps = {
   onUpload: (fieldId: string, files: FileList) => void
   onRemoveFile: (f: FileRec) => void
   demoUrl: string | null
+  /** Domain-account password, kept out of answers and saved encrypted. */
+  secret: string
+  onSecret: (v: string) => void
 }
 
 export function FieldRenderer(p: FieldProps) {
@@ -33,7 +37,7 @@ export function FieldRenderer(p: FieldProps) {
   const help = resolve(f.help, p.answers, p.ctx)
   const required = !!resolve(f.required ?? false, p.answers, p.ctx)
   const guide = resolve(f.guide, p.answers, p.ctx)
-  const bare = f.type === 'checkbox' || f.type === 'consent' || f.type === 'demo' || f.type === 'note'
+  const bare = f.type === 'checkbox' || f.type === 'consent' || f.type === 'demo' || f.type === 'note' || f.type === 'call_demo'
 
   if (f.type === 'note') {
     return (
@@ -157,7 +161,25 @@ function Control(p: FieldProps & { id: string }) {
     case 'ein':
       return <EinInput id={id} value={p.ein} onChange={p.onEin} onFile={p.ctx.einOnFile} last4={p.ctx.einLast4} />
     case 'tags':
-      return <Tags id={id} value={Array.isArray(value) ? (value as string[]) : []} onChange={onChange} suggestions={f.suggestions?.(p.answers) ?? []} placeholder={f.placeholder} />
+      return <Tags id={id} value={Array.isArray(value) ? (value as string[]) : []} onChange={onChange} suggestions={f.suggestions?.(p.answers) ?? []} placeholder={f.placeholder} max={f.max} />
+    case 'gbp_category':
+      return <CategoryPicker id={id} value={s ? [s] : []} onChange={(v) => onChange(v[0] ?? '')} max={1} />
+    case 'gbp_categories':
+      return <CategoryPicker id={id} value={Array.isArray(value) ? (value as string[]) : []} onChange={onChange} max={f.max ?? 4} exclude={p.answers.trade} />
+    case 'gbp_services': {
+      const cats = [p.answers.trade, ...(Array.isArray(p.answers.other_trades) ? p.answers.other_trades : [])].filter(Boolean) as string[]
+      const opts = [...new Set(cats.flatMap((c) => p.ctx.gbpServices(c)))]
+      return <MultiChips id={id} options={opts} value={Array.isArray(value) ? (value as string[]) : []} onChange={onChange} selectAll />
+    }
+    case 'pick_from': {
+      const opts = Array.isArray(p.answers[f.from ?? '']) ? (p.answers[f.from ?? ''] as string[]) : []
+      const cur = (Array.isArray(value) ? (value as string[]) : []).filter((v) => opts.includes(v))
+      return <MultiChips id={id} options={opts} value={cur} onChange={onChange} max={f.max} />
+    }
+    case 'secret':
+      return <SecretInput id={id} value={p.secret} onChange={p.onSecret} onFile={p.ctx.secretOnFile} />
+    case 'call_demo':
+      return <CallDemo number={f.body ?? ''} />
     case 'trade':
       return <TradePicker id={id} value={s} onChange={onChange} />
     case 'trades': {
@@ -227,14 +249,14 @@ function EinInput({ id, value, onChange, onFile, last4 }: { id: string; value: s
   )
 }
 
-function Tags({ id, value, onChange, suggestions, placeholder, options }: { id: string; value: string[]; onChange: (v: unknown) => void; suggestions: string[]; placeholder?: string; options?: string[] }) {
+function Tags({ id, value, onChange, suggestions, placeholder, options, max }: { id: string; value: string[]; onChange: (v: unknown) => void; suggestions: string[]; placeholder?: string; options?: string[]; max?: number }) {
   const [draft, setDraft] = useState('')
   const listId = `${id}-list`
   const add = (raw: string) => {
     const items = raw.split(',').map((x) => x.trim()).filter(Boolean)
     const next = [...value]
     for (const it of items) if (!next.some((x) => x.toLowerCase() === it.toLowerCase())) next.push(it)
-    onChange(next)
+    onChange(max ? next.slice(0, max) : next)
     setDraft('')
   }
   return (
@@ -249,12 +271,14 @@ function Tags({ id, value, onChange, suggestions, placeholder, options }: { id: 
           ))}
         </div>
       )}
-      <input
+      {max && value.length >= max ? (
+        <p className="text-xs text-olive-500">That is {max}. Remove one to change it.</p>
+      ) : <input
         id={id} value={draft} list={options ? listId : undefined} placeholder={placeholder ?? 'Type and press Enter'} className={inputClass}
         onChange={(e) => (e.target.value.endsWith(',') ? add(e.target.value) : setDraft(e.target.value))}
         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (draft.trim()) add(draft) } }}
         onBlur={() => draft.trim() && add(draft)}
-      />
+      />}
       {options && <datalist id={listId}>{options.map((o) => <option key={o} value={o} />)}</datalist>}
       {suggestions.filter((s) => !value.includes(s)).length > 0 && (
         <div className="mt-2 flex flex-wrap gap-2">
@@ -292,31 +316,160 @@ function TradePicker({ id, value, onChange }: { id: string; value: string; onCha
   )
 }
 
+const TIMES: [string, string][] = Array.from({ length: 48 }, (_, i) => {
+  const h = Math.floor(i / 2)
+  const m = i % 2 ? '30' : '00'
+  const label = `${h % 12 === 0 ? 12 : h % 12}:${m} ${h < 12 ? 'AM' : 'PM'}`
+  return [`${String(h).padStart(2, '0')}:${m}`, label]
+})
+
 function Hours({ value, onChange }: { value?: Answers; onChange: (v: unknown) => void }) {
   const hours = value && Object.keys(value).length ? value : defaultHours()
   const set = (k: string, patch: Partial<{ open: string; close: string; closed: boolean }>) => onChange({ ...hours, [k]: { ...hours[k], ...patch } })
+  const toggle = (k: string, closed: boolean) =>
+    set(k, closed ? { closed: true, open: '', close: '' } : { closed: false, open: hours[k]?.open || '08:00', close: hours[k]?.close || '17:00' })
+  const timeSelect = (k: string, which: 'open' | 'close', label: string, v: string, disabled: boolean) => (
+    <select aria-label={`${label} ${which === 'open' ? 'opens' : 'closes'}`} value={v} disabled={disabled} onChange={(e) => set(k, { [which]: e.target.value })} className={clsx(smallInput, 'disabled:opacity-40')}>
+      <option value="">{disabled ? '' : 'Select'}</option>
+      {TIMES.map(([t, l]) => <option key={t} value={t}>{l}</option>)}
+    </select>
+  )
   return (
-    <div className="flex flex-col gap-2">
-      {DAYS.map(([k, label]) => {
-        const d = hours[k] ?? { open: '08:00', close: '17:00', closed: true }
-        return (
-          <div key={k} className="flex flex-wrap items-center gap-3 rounded-lg border border-olive-950/10 bg-white px-3 py-2 dark:border-white/10 dark:bg-olive-900/50">
-            <span className="w-24 text-sm font-medium text-olive-950 dark:text-white">{label}</span>
-            <label className="flex items-center gap-1.5 text-sm text-olive-700 dark:text-olive-300">
-              <input type="checkbox" checked={!d.closed} onChange={(e) => set(k, { closed: !e.target.checked })} className="size-4 accent-olive-950" /> Open
-            </label>
-            {!d.closed ? (
-              <div className="flex items-center gap-2">
-                <input type="time" aria-label={`${label} opens`} value={d.open} onChange={(e) => set(k, { open: e.target.value })} className={clsx(smallInput, 'w-32')} />
-                <span className="text-sm text-olive-500">to</span>
-                <input type="time" aria-label={`${label} closes`} value={d.close} onChange={(e) => set(k, { close: e.target.value })} className={clsx(smallInput, 'w-32')} />
-              </div>
-            ) : (
-              <span className="text-sm text-olive-500">Closed</span>
-            )}
-          </div>
-        )
-      })}
+    <div className="overflow-hidden rounded-lg border border-olive-950/10 bg-white dark:border-white/10 dark:bg-olive-900/50">
+      <table className="w-full text-sm">
+        <thead className="bg-olive-950/5 text-left text-xs font-semibold text-olive-600 dark:bg-white/5 dark:text-olive-400">
+          <tr>
+            <th className="w-16 px-3 py-2 text-center">Closed</th>
+            <th className="px-3 py-2">Day</th>
+            <th className="px-3 py-2">Open</th>
+            <th className="px-3 py-2">Close</th>
+          </tr>
+        </thead>
+        <tbody>
+          {DAYS.map(([k, label]) => {
+            const d = hours[k] ?? { open: '', close: '', closed: true }
+            return (
+              <tr key={k} className="border-t border-olive-950/10 dark:border-white/10">
+                <td className="px-3 py-2 text-center">
+                  <input type="checkbox" aria-label={`Closed on ${label}`} checked={!!d.closed} onChange={(e) => toggle(k, e.target.checked)} className="size-4 accent-olive-950" />
+                </td>
+                <td className="px-3 py-2 font-medium text-olive-950 dark:text-white"><span className="sm:hidden">{label.slice(0, 3)}</span><span className="max-sm:hidden">{label}</span></td>
+                <td className="px-2 py-2">{timeSelect(k, 'open', label, d.closed ? '' : d.open, !!d.closed)}</td>
+                <td className="px-2 py-2">{timeSelect(k, 'close', label, d.closed ? '' : d.close, !!d.closed)}</td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function CategoryPicker({ id, value, onChange, max, exclude }: { id: string; value: string[]; onChange: (v: string[]) => void; max: number; exclude?: string }) {
+  const gbp = useGbp()
+  const [q, setQ] = useState('')
+  const [open, setOpen] = useState(false)
+  const matches = searchCategories(gbp.names, q).filter((n) => !value.includes(n) && n !== exclude)
+  const full = value.length >= max
+  const pick = (n: string) => { onChange(max === 1 ? [n] : [...value, n].slice(0, max)); setQ(''); setOpen(false) }
+  return (
+    <div>
+      {value.length > 0 && (
+        <div className="mb-2 flex flex-wrap gap-2">
+          {value.map((t) => (
+            <span key={t} className="inline-flex items-center gap-1.5 rounded-full bg-olive-950 py-1 pr-1.5 pl-3 text-sm text-white dark:bg-white dark:text-olive-950">
+              {t}
+              <button type="button" aria-label={`Remove ${t}`} onClick={() => onChange(value.filter((x) => x !== t))} className="flex size-5 items-center justify-center rounded-full hover:bg-white/20 dark:hover:bg-olive-950/10">×</button>
+            </span>
+          ))}
+        </div>
+      )}
+      {(!full || max === 1) && (
+        <div className="relative">
+          <input
+            id={id} value={q} autoComplete="off" role="combobox" aria-expanded={open && matches.length > 0}
+            placeholder={!gbp.ready ? 'Loading Google categories...' : max === 1 && value.length ? 'Search to change it' : 'Search, like "plumber" or "roofing"'}
+            disabled={!gbp.ready} className={inputClass}
+            onChange={(e) => { setQ(e.target.value); setOpen(true) }}
+            onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (matches[0]) pick(matches[0]) } }}
+          />
+          {open && q.trim() && (
+            <ul role="listbox" className="absolute z-20 mt-1 max-h-64 w-full overflow-auto rounded-lg border border-olive-950/15 bg-white py-1 text-sm shadow-lg dark:border-white/10 dark:bg-olive-900">
+              {matches.length === 0 && <li className="px-4 py-2 text-olive-500">No Google category matches. Try a shorter word.</li>}
+              {matches.map((n) => (
+                <li key={n}>
+                  <button type="button" role="option" aria-selected={false} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(n)} className="w-full px-4 py-2 text-left text-olive-950 hover:bg-olive-950/5 dark:text-white dark:hover:bg-white/5">{n}</button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function MultiChips({ id, options, value, onChange, max, selectAll }: { id: string; options: string[]; value: string[]; onChange: (v: unknown) => void; max?: number; selectAll?: boolean }) {
+  const full = !!max && value.length >= max
+  return (
+    <div id={id}>
+      {selectAll && options.length > 3 && (
+        <div className="mb-2 flex gap-3 text-xs">
+          <button type="button" onClick={() => onChange(options)} className="text-olive-700 underline dark:text-olive-300">Select all</button>
+          {value.length > 0 && <button type="button" onClick={() => onChange([])} className="text-olive-500 underline">Clear</button>}
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {options.map((o) => {
+          const on = value.includes(o)
+          return (
+            <button
+              key={o} type="button" aria-pressed={on} disabled={!on && full}
+              onClick={() => onChange(on ? value.filter((x) => x !== o) : [...value, o])}
+              className={clsx(
+                'rounded-full border px-3.5 py-1.5 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+                on ? 'border-olive-950 bg-olive-950 text-white dark:border-white dark:bg-white dark:text-olive-950' : 'border-olive-950/15 bg-white text-olive-800 hover:border-olive-950/40 dark:border-white/15 dark:bg-olive-900 dark:text-olive-200',
+              )}
+            >
+              {o}
+            </button>
+          )
+        })}
+      </div>
+      {max && <p className="mt-2 text-xs text-olive-500">{value.length} of {max} picked</p>}
+    </div>
+  )
+}
+
+function SecretInput({ id, value, onChange, onFile }: { id: string; value: string; onChange: (v: string) => void; onFile: boolean }) {
+  const [show, setShow] = useState(false)
+  return (
+    <div>
+      <div className="relative">
+        <input
+          id={id} type={show ? 'text' : 'password'} autoComplete="new-password" value={value} onChange={(e) => onChange(e.target.value)}
+          placeholder={onFile ? 'Saved. Type to replace it.' : ''} className={clsx(inputClass, 'pr-16')}
+        />
+        <button type="button" onClick={() => setShow(!show)} className="absolute inset-y-0 right-3 text-xs text-olive-500 underline">{show ? 'Hide' : 'Show'}</button>
+      </div>
+      {onFile && !value && <p className="mt-1.5 text-xs text-olive-500">Your password is saved and encrypted. Leave this blank to keep it.</p>}
+    </div>
+  )
+}
+
+function CallDemo({ number }: { number: string }) {
+  const d = number.replace(/\D/g, '').slice(-10)
+  const pretty = d.length === 10 ? `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}` : number
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-olive-950/10 bg-white p-4 dark:border-white/10 dark:bg-olive-900/50">
+      <div>
+        <p className="text-sm font-semibold text-olive-950 dark:text-white">Hear it for yourself</p>
+        <p className="mt-0.5 text-sm text-olive-600 dark:text-olive-400">Call our demo receptionist at {pretty} and pretend you are a customer.</p>
+      </div>
+      <a href={`tel:${number}`} className="inline-flex shrink-0 items-center rounded-full bg-olive-950 px-4 py-2 text-sm font-medium text-white hover:bg-olive-800 dark:bg-olive-300 dark:text-olive-950">
+        Call {pretty}
+      </a>
     </div>
   )
 }
@@ -405,20 +558,27 @@ export function DemoPreview({ url }: { url: string | null }) {
           <p className="text-sm font-semibold text-olive-950 dark:text-white">Your demo site</p>
           <p className="truncate text-xs text-olive-500">{hostnameOf(url)}</p>
         </div>
-        <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex shrink-0 items-center rounded-full bg-olive-950 px-4 py-1.5 text-sm font-medium text-white hover:bg-olive-800 dark:bg-olive-300 dark:text-olive-950">
-          Open in a new tab
+        <a
+          href={url} target="_blank" rel="noopener noreferrer"
+          onClick={(e) => { const w = window.open(url, 'kickbord_demo', 'popup,width=1280,height=860'); if (w) { e.preventDefault(); w.focus() } }}
+          className="inline-flex shrink-0 items-center rounded-full bg-olive-950 px-4 py-1.5 text-sm font-medium text-white hover:bg-olive-800 dark:bg-olive-300 dark:text-olive-950"
+        >
+          Open in a new window &#8599;
         </a>
       </div>
-      <div className="relative h-72 bg-olive-100 sm:h-96 dark:bg-olive-950">
+      {/* Desktop-size page shown at 40% so the client sees the whole layout in a small box. */}
+      <div className="relative h-56 overflow-hidden bg-olive-100 sm:h-64 dark:bg-olive-950">
         <iframe
           src={url} title="Your demo website" loading="lazy" referrerPolicy="no-referrer"
           sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
-          onLoad={() => setLoaded(true)} className={clsx('size-full', !loaded && 'opacity-0')}
+          onLoad={() => setLoaded(true)}
+          style={{ position: 'absolute', top: 0, left: 0, width: '250%', height: '250%', transform: 'scale(0.4)', transformOrigin: '0 0', border: 0 }}
+          className={clsx(!loaded && 'opacity-0')}
         />
         {!loaded && <p className="absolute inset-0 flex items-center justify-center px-6 text-center text-sm text-olive-500">Loading preview...</p>}
       </div>
       <p className="border-t border-olive-950/10 px-4 py-2.5 text-xs text-olive-500 dark:border-white/10">
-        Preview not showing? Some sites cannot be displayed inside another page. Use Open in a new tab.
+        This is a small preview. Use Open in a new window to scroll through the full site.
       </p>
     </div>
   )

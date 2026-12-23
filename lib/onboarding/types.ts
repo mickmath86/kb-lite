@@ -15,6 +15,14 @@ export type Ctx = {
   einLast4: string | null
   /** Which sections apply, based on the services in the link. */
   mods: Mods
+  /** Set by the Kickbord team on the intake: the client already has a Google Business Profile, or we are making a new one. */
+  gbpMode: 'existing' | 'new' | null
+  /** A domain-account password is already stored encrypted (never sent back to the browser). */
+  secretOnFile: boolean
+  /** Google services for a Business Profile category (empty while the list loads or when Google has none). */
+  gbpServices: (category: string) => string[]
+  /** The Google category list has loaded. */
+  gbpReady: boolean
 }
 
 export type Option = { value: string; label: string; hint?: string }
@@ -36,6 +44,7 @@ export type Field = {
   type:
     | 'text' | 'email' | 'tel' | 'url' | 'textarea' | 'select' | 'radio' | 'checkbox' | 'consent'
     | 'checkboxes' | 'tags' | 'hours' | 'rows' | 'file' | 'ein' | 'trade' | 'trades' | 'note' | 'demo'
+    | 'gbp_category' | 'gbp_categories' | 'gbp_services' | 'pick_from' | 'secret' | 'call_demo'
   help?: Dyn<string | undefined>
   /** Expandable step-by-step instructions with direct links. */
   guide?: Dyn<Guide | undefined>
@@ -53,6 +62,9 @@ export type Field = {
   half?: boolean
   /** Body text for `note` fields. */
   body?: string
+  /** `pick_from`: the answer id whose values are offered, and the most the client can pick. */
+  from?: string
+  max?: number
 }
 
 export type Step = {

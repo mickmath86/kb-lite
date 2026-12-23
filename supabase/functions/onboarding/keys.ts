@@ -128,7 +128,21 @@ export const ANSWER_KEYS = [
   "notes",
   "consent_a2p",
   "consent_terms",
-  "signature_name"
+  "signature_name",
+  "address_unit",
+  "show_address",
+  "top_services",
+  "gbp_invite",
+  "domain_username",
+  "ai_area_code",
+  "ai_voice_gender",
+  "ai_tone",
+  "license_required",
+  "license_name",
+  "lsa_field_workers",
+  "year_started",
+  "employee_count",
+  "lsa_lead_phone"
 ] as const
 
 export const FILE_KEYS = [
@@ -139,7 +153,8 @@ export const FILE_KEYS = [
   "photos",
   "headshot",
   "price_file",
-  "review_past_customers"
+  "review_past_customers",
+  "insurance_coi"
 ] as const
 
 export const QUESTION_STEP_IDS = [
@@ -152,7 +167,11 @@ export const QUESTION_STEP_IDS = [
   "look",
   "voice",
   "reviews",
-  "signoff"
+  "signoff",
+  "trade",
+  "areas",
+  "hours",
+  "lsa"
 ] as const
 
 export const SETUP_STEP_IDS = [
@@ -162,3 +181,374 @@ export const SETUP_STEP_IDS = [
   "gbp_verify",
   "google_ads"
 ] as const
+
+export type SummaryField = { id: string; label: string; file?: true; options?: Record<string, string> }
+export const SUMMARY_SECTIONS: { id: string; title: string; fields: SummaryField[] }[] = [
+  {
+    "id": "you",
+    "title": "Your contact info",
+    "fields": [
+      {
+        "id": "first_name",
+        "label": "First name"
+      },
+      {
+        "id": "last_name",
+        "label": "Last name"
+      },
+      {
+        "id": "mobile",
+        "label": "Mobile number"
+      },
+      {
+        "id": "email",
+        "label": "Email"
+      },
+      {
+        "id": "company_name",
+        "label": "Business name customers know you by"
+      }
+    ]
+  },
+  {
+    "id": "legal",
+    "title": "Legal name and address",
+    "fields": [
+      {
+        "id": "legal_name",
+        "label": "Legal business name"
+      },
+      {
+        "id": "address_street",
+        "label": "Business street address"
+      },
+      {
+        "id": "address_unit",
+        "label": "Suite or unit (optional)"
+      },
+      {
+        "id": "address_city",
+        "label": "City"
+      },
+      {
+        "id": "address_state",
+        "label": "State"
+      },
+      {
+        "id": "address_zip",
+        "label": "ZIP code"
+      },
+      {
+        "id": "show_address",
+        "label": "Show my address on Google. Customers come to my location (a shop, showroom, or office)."
+      }
+    ]
+  },
+  {
+    "id": "trade",
+    "title": "Your trade and services",
+    "fields": [
+      {
+        "id": "trade",
+        "label": "Main business category on Google"
+      },
+      {
+        "id": "other_trades",
+        "label": "Other categories that fit (optional, up to 4)"
+      },
+      {
+        "id": "services",
+        "label": "Which of these services do you offer?"
+      },
+      {
+        "id": "top_services",
+        "label": "Which are your most profitable jobs? Pick up to 5."
+      }
+    ]
+  },
+  {
+    "id": "areas",
+    "title": "Where you work",
+    "fields": [
+      {
+        "id": "service_cities",
+        "label": "Your top 3 cities"
+      }
+    ]
+  },
+  {
+    "id": "hours",
+    "title": "Business hours",
+    "fields": [
+      {
+        "id": "hours",
+        "label": "Business hours"
+      }
+    ]
+  },
+  {
+    "id": "google",
+    "title": "Google Business Profile",
+    "fields": [
+      {
+        "id": "has_gbp",
+        "label": "Do you have a Google Business Profile?",
+        "options": {
+          "yes": "Yes",
+          "no": "No",
+          "not_sure": "Not sure"
+        }
+      },
+      {
+        "id": "gbp_url",
+        "label": "Link to your Business Profile"
+      },
+      {
+        "id": "gbp_owner_email",
+        "label": "Which Google email owns it?"
+      },
+      {
+        "id": "gbp_invite",
+        "label": "Please add mike@kickbord.com as a manager on your profile",
+        "options": {
+          "sent": "Done, I invited mike@kickbord.com",
+          "kickoff": "Help me do this on our kickoff call"
+        }
+      },
+      {
+        "id": "gbp_google_email",
+        "label": "Which Google or Gmail account should own your profile?"
+      }
+    ]
+  },
+  {
+    "id": "web",
+    "title": "Website and domain",
+    "fields": [
+      {
+        "id": "demo_changes",
+        "label": "Anything you would like us to change?"
+      },
+      {
+        "id": "has_website",
+        "label": "Do you have a website today?",
+        "options": {
+          "yes": "Yes",
+          "no": "No"
+        }
+      },
+      {
+        "id": "website_url",
+        "label": "Your current website address"
+      },
+      {
+        "id": "has_domain",
+        "label": "Do you own a domain name?",
+        "options": {
+          "yes": "Yes",
+          "no": "No",
+          "not_sure": "Not sure"
+        }
+      },
+      {
+        "id": "domain_name",
+        "label": "Domain name"
+      },
+      {
+        "id": "domain_registrar",
+        "label": "Where did you buy your domain?",
+        "options": {
+          "godaddy": "GoDaddy",
+          "namecheap": "Namecheap",
+          "squarespace": "Squarespace (includes old Google Domains)",
+          "cloudflare": "Cloudflare",
+          "wix": "Wix",
+          "network_solutions": "Network Solutions",
+          "bluehost": "Bluehost",
+          "hostgator": "HostGator",
+          "ionos": "IONOS (1&1)",
+          "hostinger": "Hostinger",
+          "porkbun": "Porkbun",
+          "other": "Other",
+          "not_sure": "Not sure"
+        }
+      },
+      {
+        "id": "domain_registrar_other",
+        "label": "Where did you buy your domain?"
+      },
+      {
+        "id": "domain_access",
+        "label": "Can you sign in to that account?",
+        "options": {
+          "me": "Yes, I can",
+          "someone_else": "Someone else manages it",
+          "not_sure": "Not sure"
+        }
+      },
+      {
+        "id": "domain_invite",
+        "label": "Please invite mike@kickbord.com to your domain account",
+        "options": {
+          "sent": "Done, I sent the invite to mike@kickbord.com",
+          "share_login": "I would rather share my login",
+          "kickoff": "Help me do this on our kickoff call"
+        }
+      },
+      {
+        "id": "domain_username",
+        "label": "Username or email for your domain account"
+      },
+      {
+        "id": "web_contact_name",
+        "label": "Their name"
+      },
+      {
+        "id": "web_contact_email",
+        "label": "Their email"
+      },
+      {
+        "id": "web_contact_phone",
+        "label": "Their phone"
+      },
+      {
+        "id": "domain_help",
+        "label": "Want us to help you pick and buy one?",
+        "options": {
+          "yes": "Yes",
+          "no": "No"
+        }
+      },
+      {
+        "id": "logo",
+        "label": "Your logo (optional)",
+        "file": true
+      },
+      {
+        "id": "photos",
+        "label": "Photos of your work, team, or trucks (optional)",
+        "file": true
+      }
+    ]
+  },
+  {
+    "id": "voice",
+    "title": "Your AI receptionist",
+    "fields": [
+      {
+        "id": "ai_area_code",
+        "label": "Area code for your new AI phone number"
+      },
+      {
+        "id": "ai_answer_mode",
+        "label": "When should the AI answer?",
+        "options": {
+          "missed_only": "Only calls I miss (recommended)",
+          "all_calls": "Every call, right away"
+        }
+      },
+      {
+        "id": "ai_voice_gender",
+        "label": "Voice",
+        "options": {
+          "female": "Female",
+          "male": "Male"
+        }
+      },
+      {
+        "id": "assistant_name",
+        "label": "Receptionist name"
+      },
+      {
+        "id": "ai_tone",
+        "label": "How should it sound? Pick any that fit.",
+        "options": {
+          "friendly": "Friendly",
+          "professional": "Professional",
+          "calm": "Calm",
+          "upbeat": "Upbeat",
+          "casual": "Casual",
+          "confident": "Confident"
+        }
+      }
+    ]
+  },
+  {
+    "id": "lsa",
+    "title": "Google Local Services Ads",
+    "fields": [
+      {
+        "id": "license_required",
+        "label": "Does your trade need a license in your state?",
+        "options": {
+          "yes": "Yes",
+          "no": "No",
+          "not_sure": "Not sure"
+        }
+      },
+      {
+        "id": "license_number",
+        "label": "License number"
+      },
+      {
+        "id": "license_name",
+        "label": "Name on the license"
+      },
+      {
+        "id": "insurance_coi",
+        "label": "Certificate of insurance (general liability)",
+        "file": true
+      },
+      {
+        "id": "lsa_field_workers",
+        "label": "Who goes to customer homes?"
+      },
+      {
+        "id": "year_started",
+        "label": "Year the business started"
+      },
+      {
+        "id": "employee_count",
+        "label": "How many people work in the business?",
+        "options": {
+          "1": "Just me",
+          "2_5": "2 to 5",
+          "6_10": "6 to 10",
+          "11_plus": "11 or more"
+        }
+      },
+      {
+        "id": "lsa_budget",
+        "label": "Weekly ad budget you are comfortable with",
+        "options": {
+          "100": "About $100 a week",
+          "200": "About $200 a week",
+          "300_plus": "$300 or more a week",
+          "not_sure": "Not sure, help me decide"
+        }
+      },
+      {
+        "id": "lsa_lead_phone",
+        "label": "Phone number for ad calls"
+      }
+    ]
+  },
+  {
+    "id": "signoff",
+    "title": "Sign-off and notes",
+    "fields": [
+      {
+        "id": "notes",
+        "label": "Anything else we should know? (optional)"
+      },
+      {
+        "id": "consent_terms",
+        "label": "I have read the Privacy Policy and agree to the Kickbord service terms. I confirm the information above is accurate."
+      },
+      {
+        "id": "signature_name",
+        "label": "Type your full name to sign"
+      }
+    ]
+  }
+]

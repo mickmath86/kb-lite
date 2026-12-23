@@ -37,7 +37,7 @@ export class ApiError extends Error {
 
 export type Loaded = {
   token: string
-  status: 'in_progress' | 'completed'
+  status: 'invited' | 'in_progress' | 'completed'
   step: number
   answers: Answers
   plan: string | null
@@ -50,6 +50,8 @@ export type Loaded = {
   login_email: string | null
   has_ein_on_file: boolean
   ein_last4: string | null
+  gbp_mode?: string | null
+  has_domain_login_on_file?: boolean
   files: FileRec[]
 }
 
@@ -67,7 +69,7 @@ export const completeSetup = (p: { token?: string | null; location?: string | nu
 export const createLogin = (token: string, password: string) =>
   call<{ ok: true; status: 'created' | 'exists'; email: string }>({ action: 'create_login', token, password })
 
-export const saveSubmission = (p: { token?: string | null; step: number; answers: Answers; ein?: string; meta?: Meta; hp?: string; progress?: Progress }) =>
+export const saveSubmission = (p: { token?: string | null; step: number; answers: Answers; ein?: string; domain_password?: string; meta?: Meta; hp?: string; progress?: Progress }) =>
   call<{ ok: true; token: string; status: string }>({ action: 'save', ...p })
 
 export const completeSubmission = (p: { token: string; step: number; answers: Answers; ein?: string }) =>

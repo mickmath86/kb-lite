@@ -341,3 +341,72 @@ export const GET_EIN: Guide = {
   links: [{ label: 'Apply for an EIN on IRS.gov', href: 'https://www.irs.gov/businesses/small-businesses-self-employed/get-an-employer-identification-number' }],
   note: 'Carriers can take about 15 days to see a new EIN, so we wait about two weeks before registering you.',
 }
+
+// ── Google Business Profile access (Grow and Expand) ───────────────────────
+
+export const GBP_ADD_MANAGER: Guide = {
+  title: `How do I add ${K} as a manager?`,
+  steps: [
+    'On a computer, sign in to the Google account that owns your profile.',
+    'Open the "Your Business Profiles" link below and click your business.',
+    'Click the three dots (More), then "Business Profile settings".',
+    'Click "People and access", then the "Add" button (a person with a plus sign).',
+    `Type ${K}, choose "Manager", and click "Invite".`,
+  ],
+  links: [
+    { label: 'Open your Business Profiles', href: 'https://business.google.com/locations' },
+    { label: 'Google help: add a manager', href: 'https://support.google.com/business/answer/3403100' },
+  ],
+  note: 'On your phone? Search your business name in the Google Maps app, tap your profile, then the three dots, then "Business Profile settings" and "People and access". You stay the owner and can remove us any time.',
+}
+
+export const GBP_NEW_OWNER: Guide = {
+  title: 'What happens with my new profile?',
+  steps: [
+    'We create your Google Business Profile for you and fill it out.',
+    'Google sends an email to the address below inviting you to be the owner. Open it and click "Accept".',
+    'Google then asks you to verify the business, usually with a short video on your phone. We will walk you through it.',
+  ],
+  note: 'Only the business owner can finish verification, so watch for the email from Google (check spam too).',
+}
+
+export const DOMAIN_SHARE_NOTE: Guide = {
+  title: 'Is it safe to share my domain login?',
+  steps: [
+    'An invite is the safest option. You keep control and can remove us any time.',
+    'If an invite is too hard, you can type your login below instead. It is encrypted right away and only the Kickbord team can see it.',
+    'You can change your password after we finish setting up your website.',
+  ],
+}
+
+// ── Google Local Services Ads ──────────────────────────────────────────────
+
+export const LSA_CHECKS: Guide = {
+  title: 'What happens after I submit?',
+  steps: [
+    'We set up your Local Services Ads account and connect it to your Google profile.',
+    'Google emails the owner and each person you list a link to a free background check. Each person needs to finish it from their own email.',
+    'Google reviews your license and insurance. This usually takes 1 to 3 weeks.',
+    'Once approved, your ads go live and calls come straight to your phone.',
+  ],
+  links: [{ label: 'Read Google\'s screening rules', href: 'https://support.google.com/localservices/answer/6226575' }],
+}
+
+export const FIND_LICENSE: Guide = {
+  title: 'Where do I find my license number?',
+  steps: [
+    'It is printed on your license card or certificate, and often on your truck or business card.',
+    'In California, open the CSLB lookup below, choose "Business Name", and search your company name. The number is in the results.',
+  ],
+  links: [{ label: 'Open the CSLB license lookup', href: 'https://www.cslb.ca.gov/OnlineServices/CheckLicenseII/CheckLicense.aspx' }],
+}
+
+export const GET_COI: Guide = {
+  title: 'How do I get my certificate of insurance?',
+  steps: [
+    'Call or email your insurance agent and say: "Please send me a certificate of insurance for my general liability policy."',
+    'They usually email a 1 page PDF the same day. Many insurers also let you download it from their app or website.',
+    'Make sure the business name on it matches your legal business name and the dates are current.',
+    'Upload it here, or forward the email to us later.',
+  ],
+}

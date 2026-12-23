@@ -1,16 +1,17 @@
-// Services Kickbord is providing for a client. Comes from the CRM multi-select field `contact.services`,
-// passed in the onboarding link as ?services=Kickbord%20Launch%2C%20Reputation%20Management
+// Services Kickbord is providing for a client. Set by the Kickbord team in the portal intake
+// (or, for older links, the CRM field `contact.services` passed as ?services=...).
 //
-// Bundles expand into building blocks:
-//   Kickbord Launch = Website Rebuild + Reputation Management + AI Fall Back Receptionist
-//   Kickbord Grow   = Kickbord Launch + Google Local Services Ads
-// Rules:
-//   "Keeping Current Site" wins over "Website Rebuild".
-//   "Custom", or no services at all, shows every section.
+// Current plans (December 2026):
+//   Kickbord Grow   = Google Business Profile management
+//   Kickbord Expand = Grow + website management, maintenance, and hosting
+//   AI receptionist = add-on, usually with Expand
+//   Google Local Services Ads = free stand-alone add-on
+// Older slugs (launch, website_rebuild, keep_site, reputation, custom) still parse so old links keep working.
 
 export type ServiceSlug =
   | 'launch'
   | 'grow'
+  | 'expand'
   | 'website_rebuild'
   | 'keep_site'
   | 'reputation'
@@ -23,6 +24,8 @@ const LABELS: Record<string, ServiceSlug> = {
   launch: 'launch',
   'kickbord grow': 'grow',
   grow: 'grow',
+  'kickbord expand': 'expand',
+  expand: 'expand',
   'website rebuild': 'website_rebuild',
   website_rebuild: 'website_rebuild',
   'keeping current site': 'keep_site',
@@ -43,10 +46,11 @@ const LABELS: Record<string, ServiceSlug> = {
 export const SERVICE_NAMES: Record<ServiceSlug, string> = {
   launch: 'Kickbord Launch',
   grow: 'Kickbord Grow',
+  expand: 'Kickbord Expand',
   website_rebuild: 'Website rebuild',
   keep_site: 'Keeping your current site',
   reputation: 'Reputation management',
-  ai_receptionist: 'AI fall back receptionist',
+  ai_receptionist: 'AI receptionist',
   lsa: 'Google Local Services Ads',
   custom: 'Custom plan',
 }
@@ -71,6 +75,7 @@ export type Mods = {
   all: boolean
   /** 'rebuild' = we build the site; 'keep' = we keep theirs and add the chat widget; 'ask' = let them tell us. */
   site: 'rebuild' | 'keep' | 'ask' | null
+  /** Google Business Profile management (Grow and Expand). Also drives the review and Google setup steps. */
   reputation: boolean
   receptionist: boolean
   lsa: boolean
@@ -82,14 +87,14 @@ export function resolveMods(services: ServiceSlug[]): Mods {
     return { all: true, site: 'ask', reputation: true, receptionist: true, lsa: true, services }
   }
   const has = (s: ServiceSlug) => services.includes(s)
-  const bundle = has('launch') || has('grow')
-  const rebuild = bundle || has('website_rebuild')
+  const legacyBundle = has('launch')
+  const rebuild = has('expand') || legacyBundle || has('website_rebuild')
   return {
     all: false,
     site: has('keep_site') ? 'keep' : rebuild ? 'rebuild' : null,
-    reputation: bundle || has('reputation'),
-    receptionist: bundle || has('ai_receptionist'),
-    lsa: has('grow') || has('lsa'),
+    reputation: has('grow') || has('expand') || legacyBundle || has('reputation'),
+    receptionist: has('ai_receptionist') || legacyBundle,
+    lsa: has('lsa'),
     services,
   }
 }

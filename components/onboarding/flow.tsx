@@ -16,6 +16,7 @@ import {
 } from '@/lib/onboarding/api'
 import { STEPS, defaultHours, resolve, validateStep, visibleFields, visibleSteps } from '@/lib/onboarding/schema'
 import { useIsMobileDevice } from '@/lib/onboarding/device'
+import { useGbp } from '@/lib/onboarding/gbp'
 import { SERVICE_NAMES, parseServices, resolveMods, type ServiceSlug } from '@/lib/onboarding/services'
 import type { Answers, Ctx, FileRec } from '@/lib/onboarding/types'
 import { FieldRenderer, DemoPreview } from './fields'
@@ -43,6 +44,10 @@ export function OnboardingFlow({ demoUrl: demoParam, prefill, meta, tokenParam, 
   const [files, setFiles] = useState<FileRec[]>([])
   const [einOnFile, setEinOnFile] = useState(false)
   const [einLast4, setEinLast4] = useState<string | null>(null)
+  const [secret, setSecret] = useState('')
+  const [secretOnFile, setSecretOnFile] = useState(false)
+  const [gbpMode, setGbpMode] = useState<'existing' | 'new' | null>(null)
+  const gbp = useGbp()
   const [demoUrl, setDemoUrl] = useState<string | null>(demoParam)
   const [services, setServices] = useState<ServiceSlug[]>(servicesParam)
   const [stepId, setStepId] = useState(STEPS[0].id)
@@ -55,7 +60,10 @@ export function OnboardingFlow({ demoUrl: demoParam, prefill, meta, tokenParam, 
   const isMobile = useIsMobileDevice()
 
   const mods = useMemo(() => resolveMods(services), [services])
-  const ctx: Ctx = useMemo(() => ({ files, demo: !!demoUrl, einOnFile, einLast4, mods }), [files, demoUrl, einOnFile, einLast4, mods])
+  const ctx: Ctx = useMemo(
+    () => ({ files, demo: !!demoUrl, einOnFile, einLast4, mods, gbpMode, secretOnFile, gbpServices: gbp.services, gbpReady: gbp.ready }),
+    [files, demoUrl, einOnFile, einLast4, mods, gbpMode, secretOnFile, gbp],
+  )
   const steps = useMemo(() => visibleSteps(answers, ctx), [answers, ctx])
   const stepIdx = Math.max(0, steps.findIndex((s) => s.id === stepId))
   const step = steps[stepIdx] ?? steps[0]
@@ -86,6 +94,8 @@ export function OnboardingFlow({ demoUrl: demoParam, prefill, meta, tokenParam, 
             setFiles(saved.files)
             setEinOnFile(saved.has_ein_on_file)
             setEinLast4(saved.ein_last4)
+            setSecretOnFile(!!saved.has_domain_login_on_file)
+            setGbpMode(saved.gbp_mode === 'existing' || saved.gbp_mode === 'new' ? saved.gbp_mode : null)
             setDemoUrl(saved.demo_url ?? demoParam)
             // The link wins; otherwise use the services saved with this submission.
             if (servicesParam.length === 0 && saved.services?.length) setServices(parseServices(saved.services))
@@ -113,9 +123,24 @@ export function OnboardingFlow({ demoUrl: demoParam, prefill, meta, tokenParam, 
 
   // ── helpers ───────────────────────────────────────────────────────────
   const set = useCallback((id: string, v: unknown) => {
-    setAnswers((prev) => ({ ...prev, [id]: v }))
+    setAnswers((prev) => {
+      const next = { ...prev, [id]: v }
+      // Fill defaults for questions this answer just revealed (for example the domain name from their website).
+      const cur = STEPS.find((s) => s.id === stepId)
+      if (cur) {
+        const before = new Set(visibleFields(cur, prev, ctx).map((f) => f.id))
+        for (const f of visibleFields(cur, next, ctx)) {
+          if (before.has(f.id) || !f.defaultValue) continue
+          const empty = next[f.id] === undefined || next[f.id] === '' || (Array.isArray(next[f.id]) && next[f.id].length === 0)
+          if (!empty) continue
+          const d = f.defaultValue(next)
+          if (d !== undefined && d !== '') next[f.id] = d
+        }
+      }
+      return next
+    })
     setErrors((prev) => (prev[id] ? { ...prev, [id]: '' } : prev))
-  }, [])
+  }, [stepId, ctx])
 
   function withDefaults(target: (typeof STEPS)[number], a: Answers): Answers {
     const next = { ...a }
@@ -135,6 +160,8 @@ export function OnboardingFlow({ demoUrl: demoParam, prefill, meta, tokenParam, 
     const idx = STEPS.findIndex((s) => s.id === nextStepId)
     const payload = {
       step: idx, answers: a, ein: ein.replace(/\D/g, '') || undefined, hp,
+      // Only sent while they chose to share a login. An empty string clears a saved one.
+      domain_password: a.domain_invite === 'share_login' ? secret || undefined : secretOnFile ? '' : undefined,
     }
     const fresh = { ...meta, demo: demoUrl ?? meta.demo, services }
     const visible = visibleSteps(a, ctx)
@@ -160,6 +187,7 @@ export function OnboardingFlow({ demoUrl: demoParam, prefill, meta, tokenParam, 
     }
     if (res.status === 'completed') { setPhase('done'); return null }
     if (ein) { setEinOnFile(true); setEinLast4(ein.replace(/\D/g, '').slice(-4)); setEin('') }
+    if (payload.domain_password) { setSecretOnFile(true); setSecret('') } else if (payload.domain_password === '') setSecretOnFile(false)
     if (res.token !== token) {
       setToken(res.token)
       window.localStorage.setItem(STORAGE_KEY, res.token)
@@ -192,7 +220,7 @@ export function OnboardingFlow({ demoUrl: demoParam, prefill, meta, tokenParam, 
   }
 
   async function next() {
-    const errs = validateStep(step, answers, ctx, ein)
+    const errs = validateStep(step, answers, ctx, ein, secret)
     if (Object.values(errs).some(Boolean)) { setErrors(errs); focusFirstError(errs); return }
     setBusy(true)
     setBanner(null)
@@ -233,7 +261,7 @@ export function OnboardingFlow({ demoUrl: demoParam, prefill, meta, tokenParam, 
   async function submit() {
     // Re-validate every visible step so a hidden earlier gap is caught before sending.
     for (const s of steps) {
-      const errs = validateStep(s, answers, ctx, ein)
+      const errs = validateStep(s, answers, ctx, ein, secret)
       if (Object.values(errs).some(Boolean)) {
         go(s.id, answers)
         setErrors(errs)
@@ -342,7 +370,7 @@ export function OnboardingFlow({ demoUrl: demoParam, prefill, meta, tokenParam, 
             {name ? `Welcome, ${name}. Let's get you set up.` : "Welcome. Let's get you set up."}
           </h1>
           <p className="mt-3 text-base text-olive-600 dark:text-olive-400">
-            This takes about 10 to 15 minutes. Your progress saves automatically, so you can stop and pick up later from the same link.
+            This takes about 5 to 10 minutes. Your progress saves automatically, so you can stop and pick up later from the same link.
           </p>
           {isMobile && (
             <p className="mt-6 rounded-xl border border-olive-950/10 bg-white p-4 text-sm text-olive-700 dark:border-white/10 dark:bg-olive-900/50 dark:text-olive-300">
@@ -353,10 +381,10 @@ export function OnboardingFlow({ demoUrl: demoParam, prefill, meta, tokenParam, 
             <p className="text-sm font-semibold text-olive-950 dark:text-white">It helps to have on hand</p>
             <ul className="mt-3 flex flex-col gap-2.5">
               {[
-                'Your EIN (federal tax ID), if you have one',
-                'Your logo and a few photos of your work',
-                'The email you use for Google, and where your domain was bought',
-                'Your business hours and the areas you serve',
+                'Your legal business name and address',
+                'The Google or Gmail account you use for your business',
+                'Your business hours and the 3 cities you most want work in',
+                ...(mods.site !== null ? ['Where you bought your website domain (like GoDaddy), and your logo and photos'] : []),
               ].map((t) => (
                 <li key={t} className="flex items-start gap-2.5 text-sm text-olive-700 dark:text-olive-400"><CheckmarkIcon />{t}</li>
               ))}
@@ -380,7 +408,7 @@ export function OnboardingFlow({ demoUrl: demoParam, prefill, meta, tokenParam, 
           <div className="mt-8">
             <Button size="lg" onClick={start}>{token ? 'Continue' : 'Start'} <ArrowNarrowRightIcon /></Button>
           </div>
-          <p className="mt-6 text-xs text-olive-500">We never ask for passwords. Your answers are used only to set up your Kickbord services.</p>
+          <p className="mt-6 text-xs text-olive-500">Your answers are used only to set up your Kickbord services. Anything sensitive is encrypted.</p>
         </div>
       </div>,
     )
@@ -474,6 +502,7 @@ export function OnboardingFlow({ demoUrl: demoParam, prefill, meta, tokenParam, 
               <FieldRenderer
                 key={f.id} field={f} answers={answers} ctx={ctx} value={answers[f.id]} error={errors[f.id] || undefined}
                 onChange={(v) => set(f.id, v)} ein={ein} onEin={(v) => { setEin(v); setErrors((e) => ({ ...e, ein: '' })) }}
+                secret={secret} onSecret={(v) => { setSecret(v); setErrors((e) => ({ ...e, [f.id]: '' })) }}
                 uploading={uploading} onUpload={onUpload} onRemoveFile={onRemoveFile} demoUrl={demoUrl}
               />
             ))}
